@@ -80,7 +80,7 @@ priv fn check_songs(songs: Vec<core.Track>) -> Verdict needs { http.Client, inne
 }
 
 priv fn check_playing() -> Verdict needs { http.Client, innertube.SixLine, audio.Native, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
-    match try innertube.search_songs(LIVE_QUERY) {
+    match try innertube.search_songs(innertube.Account {}, LIVE_QUERY) {
         .Ok(songs) => {
             let found = note_count("search", songs.len())
             if found == .Good { check_songs(songs) } else { found }

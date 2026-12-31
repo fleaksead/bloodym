@@ -1,5 +1,49 @@
 namespace gui
 
+priv const ASK_PAD: f32 = 6.0
+
+struct Spot {
+    x0: f32 = 0.0
+    x1: f32 = 0.0
+    from: u64 = 0
+    to: u64 = 0
+}
+
+priv fn ask_spots(mut v: ui.View<Msg>, text: str, font: ui.Font) -> Vec<Spot> {
+    let spots: Vec<Spot> = []
+    let bytes: [u8] = text
+    let n = text.len
+    let at: u64 = 0
+    while at < n {
+        let (lo, hi) = ui.edit_run(bytes, 0, n, at)
+        if hi <= lo { break }
+        spots.push(Spot { x0: v.measure_text(text[0..lo], font), x1: v.measure_text(text[0..hi], font), from: lo, to: hi })
+        at = hi
+    }
+    spots
+}
+
+priv fn ask_click(e: ui.InputEvent, spots: Vec<Spot>, len: u64) -> ui.Reply<Msg> {
+    let reply: ui.Reply<Msg> = .Pass
+    if e.kind is .Down { button, clicks } {
+        if button is .Left {
+            let round = (clicks - 1u32) % 3u32 + 1u32
+            if round == 3 {
+                reply = .Send(.AskWord { from: 0, to: len })
+            } else if round == 2 {
+                let x = e.x - ASK_PAD
+                for s in spots {
+                    if x >= s.x0 && x < s.x1 {
+                        reply = .Send(.AskWord { from: s.from, to: s.to })
+                        break
+                    }
+                }
+            }
+        }
+    }
+    reply
+}
+
 fn State.ask_w(s: State) -> f32 { std.f32.min(s.main_w() - 288.0, 540.0) }
 
 priv fn draw_ask_tail(mut v: ui.View<Msg>, look: Covers, s: State) {
@@ -18,7 +62,9 @@ priv fn draw_ask(mut v: ui.View<Msg>, look: Covers, s: State) {
     v.stack("ask", ui.Box { w: px(s.ask_w()), h: px(38.0) }) { v =>
         v.row("field", ui.Box { h: .Fill, gap: 4.0, align: .Center, pad: pad(14.0, 0.0, 6.0, 0.0), style: v.style(st) }) { v =>
             if s.core.searching { spinner(mut v, "i", 20.0, BLOOD) } else { sign(mut v, look, "i", "search", 20.0, 18.0, DIM) }
-            v.field("q", "Search", s.ask, ui.FieldSpec { h: px(34.0), style: v.style(field_style(15.5, 34.0, MEDIUM)) }) { move t => .Ask(t) }
+            v.text_field("q", "Search", s.ask_field, ui.FieldSpec { h: px(34.0), style: v.style(field_style(15.5, 34.0, MEDIUM)) }, |move c| .AskField(move c))
+            let spots = ask_spots(mut v, s.ask, ui.Font.sized(15.5, MEDIUM))
+            v.on_input { move e => ask_click(e, spots.clone(), s.ask.len) }
             v.on_key(.Enter, ui.Mods {}, .AskNow)
             v.on_key(.Escape, ui.Mods {}, .Escape)
             draw_ask_tail(mut v, look, s)

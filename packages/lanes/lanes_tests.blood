@@ -21,7 +21,7 @@ test "lyrics reuse what the radio answer already said about them" {
             words_worker(l)
             let asked = 0u64
             for r in http.ClientStubCtrl.requests() { if r.url.contains("/next") { asked += 1 } }
-            assert asked == 1
+            assert asked == 2
             assert l.inbox.len() == 2
         }
     }
@@ -52,12 +52,12 @@ test "broken lyrics are told and leave the songs up next, a broken queue leaves 
         let l = Lanes.open()
         defer l.release()
         answer("next", "broken_lyrics")
-        assert run_next("n1", l.lyric_ids)[0] is .NextLoaded { tracks, .. } && tracks.len() == 2
+        assert run_next(innertube.Account {}, "n1", l.lyric_ids)[0] is .NextLoaded { tracks, .. } && tracks.len() == 2
         let words = run_lyrics("n1", l.lyric_ids)
         assert words[0] is .LyricsLoaded { result } && result.source == "none"
         assert words.len() == 2 && warns_of(words[1], "lyrics")
         answer("next", "broken_queue")
-        let news = run_next("n1", l.lyric_ids)
+        let news = run_next(innertube.Account {}, "n1", l.lyric_ids)
         assert news.len() == 1 && warns_of(news[0], "up next")
         answer("lyrics", "plain")
         assert run_lyrics("n1", l.lyric_ids)[0] is .LyricsLoaded { result } && result.text == "Sample words"
@@ -67,7 +67,7 @@ test "broken lyrics are told and leave the songs up next, a broken queue leaves 
 test "a changed search and home are named, a playlist cut short is told and asked for anew" {
     provide { std.sys.Host, http.Client.Stub(.empty()) } {
         answer("search", "renamed_rows")
-        let found = run_search("sample")
+        let found = run_search(innertube.Account {}, "sample")
         assert found[0] is .SearchFailed(_) && warns_of(found[1], "search")
         answer("home", "renamed_sections")
         let home = HomeDesk {}
@@ -115,7 +115,7 @@ test "artists come before albums on one shelf and playlists fill the next" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(.empty()) } {
         for (path, id) in [("artists", "UC1"), ("albums", "MPREb1"), ("playlists", "VLPL1")] { http.ClientStubCtrl.on_post("/$path", 200, row_of(id)) }
         provide { PathOfFilter } {
-            let news = run_catalog("moon")
+            let news = run_catalog(innertube.Account {}, "moon")
             assert news is .SearchFound { query, shelves, fault } && query == "moon" && shelves.len() == 2 && fault.is_empty()
             if news is .SearchFound { shelves, .. } {
                 assert shelves[0].title == "Artists and albums" && card_ids(shelves[0]) == ["UC1", "MPREb1"]
@@ -128,10 +128,10 @@ test "artists come before albums on one shelf and playlists fill the next" {
 test "only the newest query is looked up, and a broken answer still ends the wait and is told" {
     provide { std.sys.Host, std.tasks.PoolTasks, Unseen, http.Client.Stub(.empty()) } {
         answer("search", "renamed_sections")
-        let queries = std.sync.Channel.unbounded<str>()
+        let queries = std.sync.Channel.unbounded<Call>()
         let inbox = std.sync.Channel.unbounded<core.Msg>()
-        let _ = queries.try_send("mo")
-        let _ = queries.try_send("moon")
+        let _ = queries.try_send(.Core(.Search { query: "mo" }))
+        let _ = queries.try_send(.Core(.Search { query: "moon" }))
         std.sync.Channel.close(queries)
         catalog_worker(queries, inbox)
         let news: Vec<core.Msg> = []
@@ -164,5 +164,69 @@ test "the channel list is asked for once per sign-in, not once per channel" {
         assert channel_asks() == 1
         settle(mut man, member)
         assert channel_asks() == 2
+    }
+}
+
+test "a signed in search asks as the member" {
+    provide { std.sys.Host, http.Client.Stub(.empty()) } {
+        let member = innertube.Account.from_cookie("SID=s; SAPISID=k")
+        let _ = run_search(member, "moon")
+        let asked = http.ClientStubCtrl.requests()
+        assert asked.len() == 1
+        assert (asked[0].headers.get("Cookie") ?? "").contains("SAPISID=k")
+        assert (asked[0].headers.get("Authorization") ?? "").starts_with("SAPISIDHASH ")
+        http.ClientStubCtrl.clear_requests()
+        let _ = run_search(innertube.Account {}, "moon")
+        assert !http.ClientStubCtrl.requests()[0].headers.contains("Cookie")
+    }
+}
+
+test "the catalog asks as the member it was seated as" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Unseen, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok { status: 503 }))
+        let queries = std.sync.Channel.unbounded<Call>()
+        let inbox = std.sync.Channel.unbounded<core.Msg>()
+        let member = innertube.Account.from_cookie("SID=s; SAPISID=k")
+        let _ = queries.try_send(.Session(member))
+        let _ = queries.try_send(.Core(.Search { query: "moon" }))
+        std.sync.Channel.close(queries)
+        catalog_worker(queries, inbox)
+        let asked = http.ClientStubCtrl.requests()
+        assert asked.len() == 3
+        for r in asked { assert (r.headers.get("Cookie") ?? "").contains("SAPISID=k") }
+        std.sync.Channel.release(move queries)
+        std.sync.Channel.release(move inbox)
+    }
+}
+
+priv layer NextKind: http.Client needs { http.Client } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let sorted = req.clone()
+        if req.body is .Json { data } && data.contains("\"playlistId\"") {
+            sorted.url = "https://music.example.invalid/radio"
+        }
+        http.Client.open(sorted)?
+    }
+    ..
+}
+
+priv const NEXT_SEED: str = "{\"contents\":{\"singleColumnMusicWatchNextResultsRenderer\":{\"tabbedRenderer\":{\"watchNextTabbedResultsRenderer\":{\"tabs\":[{\"tabRenderer\":{\"title\":\"Up next\",\"content\":{\"musicQueueRenderer\":{\"content\":{\"playlistPanelRenderer\":{\"contents\":[{\"playlistPanelVideoRenderer\":{\"title\":{\"runs\":[{\"text\":\"Seed\"}]},\"videoId\":\"n1\"}},{\"automixPreviewVideoRenderer\":{\"content\":{\"automixPlaylistVideoRenderer\":{\"navigationEndpoint\":{\"watchPlaylistEndpoint\":{\"playlistId\":\"RDAMVMn1\"}}}}}}]}}}}}}]}}}}}"
+
+priv const RADIO_PANEL: str = "{\"contents\":{\"singleColumnMusicWatchNextResultsRenderer\":{\"tabbedRenderer\":{\"watchNextTabbedResultsRenderer\":{\"tabs\":[{\"tabRenderer\":{\"title\":\"Up next\",\"content\":{\"musicQueueRenderer\":{\"content\":{\"playlistPanelRenderer\":{\"contents\":[{\"playlistPanelVideoRenderer\":{\"title\":{\"runs\":[{\"text\":\"Radio One\"}]},\"videoId\":\"r1\"}},{\"playlistPanelVideoRenderer\":{\"title\":{\"runs\":[{\"text\":\"Radio Two\"}]},\"videoId\":\"r2\"}}]}}}}}}]}}}}}"
+
+test "a lone song is followed by the radio of its automix" {
+    provide { std.sys.Host, NextKind, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/youtubei/v1/next", 200, NEXT_SEED)
+        http.ClientStubCtrl.on_post("/radio", 200, RADIO_PANEL)
+        let l = Lanes.open()
+        defer l.release()
+        let news = run_next(innertube.Account {}, "n1", l.lyric_ids)
+        assert news.len() == 1
+        assert news[0] is .NextLoaded { video_id, .. } && video_id == "n1"
+        if news[0] is .NextLoaded { tracks, .. } {
+            assert tracks.len() == 2
+            assert tracks[0].id == "r1" && tracks[1].id == "r2"
+        }
+        assert http.ClientStubCtrl.requests().len() == 2
     }
 }

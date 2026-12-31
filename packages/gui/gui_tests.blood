@@ -1162,10 +1162,10 @@ priv layer Unwatched: lanes.Front {
     fn seen() -> bool { false }
 }
 
-priv fn catalog_news(query: str) -> Vec<core.Msg> needs { http.Client, std.tasks.Tasks, lanes.Front } {
-    let queries = std.sync.Channel.unbounded<str>()
+priv fn catalog_news(query: str) -> Vec<core.Msg> needs { http.Client, std.tasks.Tasks, std.sys.Clock, lanes.Front } {
+    let queries = std.sync.Channel.unbounded<lanes.Call>()
     let inbox = std.sync.Channel.unbounded<core.Msg>()
-    let _ = queries.try_send(query.clone())
+    let _ = queries.try_send(.Core(.Search { query: query.clone() }))
     std.sync.Channel.close(queries)
     lanes.catalog_worker(queries, inbox)
     let news: Vec<core.Msg> = []
@@ -1186,5 +1186,83 @@ test "a lookup that fails late says nothing over a newer search or a loading hom
         s.core.home_loading = true
         for msg in late { hear(mut s, msg.clone()) }
         assert(!late.is_empty() && s.core.toast == "Search failed" && s.core.home_loading)
+    }
+}
+
+test "a double click in the search field takes the word under the pointer" {
+    provide { std.sys.Host } {
+        let b = Bench.open()
+        defer b.close()
+        b.chord('l')
+        b.send(.Commit { text: "velvet harbor" })
+        assert b.state.ask == "velvet harbor"
+        let id = ask_field()
+        let .Some(r) = b.scene.rect_of(id) else { assert false; return }
+        let x = r.x + 6.0 + 20.0
+        let y = r.y + r.h * 0.5
+        b.send(.Move { x, y })
+        b.send(.Down { x, y })
+        b.send(.Up { x, y })
+        b.send(.Down { x, y })
+        b.send(.Up { x, y })
+        assert b.state.ask_field.selection.start() == 0 && b.state.ask_field.selection.end() == 6
+        b.send(.Key { key: .Backspace })
+        assert b.state.ask == " harbor" && b.state.ask_field.value == " harbor"
+    }
+}
+
+test "a triple click in the search field takes the whole query" {
+    provide { std.sys.Host } {
+        let b = Bench.open()
+        defer b.close()
+        b.chord('l')
+        b.send(.Commit { text: "velvet harbor" })
+        let id = ask_field()
+        let .Some(r) = b.scene.rect_of(id) else { assert false; return }
+        let x = r.x + 6.0 + 20.0
+        let y = r.y + r.h * 0.5
+        b.send(.Move { x, y })
+        for _ in 0u64..3 {
+            b.send(.Down { x, y })
+            b.send(.Up { x, y })
+        }
+        assert b.state.ask_field.selection.start() == 0 && b.state.ask_field.selection.end() == 13
+        b.send(.Key { key: .Backspace })
+        assert b.state.ask.is_empty() && b.state.ask_field.value.is_empty()
+    }
+}
+
+test "enter on a picked search row plays that song alone so its radio can follow" {
+    provide { std.sys.Host } {
+        let s = State {}
+        let cmds = ui.Cmds.new<Msg>()
+        ask_for(mut s, "velvet")
+        songs_heard(mut s, "velvet", 4)
+        s.errands = []
+        on(mut s, .Move(1), mut cmds)
+        on(mut s, .Move(1), mut cmds)
+        on(mut s, .Move(1), mut cmds)
+        on(mut s, .Enter, mut cmds)
+        assert s.core.play.track == .Some(2u32)
+        assert s.core.queue.items.len() == 1
+        assert s.from == "search"
+        hear(mut s, .NextLoaded { video_id: "s2", tracks: [core.Track { id: "radio1", title: "Radio" }] })
+        assert s.core.queue.items.len() == 2 && s.core.queue.upcoming(1) == [4u32]
+    }
+}
+
+test "the play button of a search plays its first song alone so the radio can follow" {
+    provide { std.sys.Host } {
+        let b = Bench.open()
+        defer b.close()
+        ask_for(mut b.state, "moon")
+        songs_heard(mut b.state, "moon", 20)
+        hear(mut b.state, .SearchFound { query: "moon", shelves: both_feeds(), fault: "" })
+        settle_scene(mut b.scene, b.state, b.look)
+        let (x, y) = b.middle(on_page("head").child("find").child("play").child("b"))
+        b.click(x, y)
+        assert b.state.core.play.track == .Some(b.state.core.lib.search_ids[0])
+        assert b.state.core.queue.items.len() == 1
+        assert b.state.from == "search"
     }
 }

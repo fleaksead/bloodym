@@ -46,6 +46,7 @@ test "parses recorded next and lyrics fixtures" {
         let .Some(next) = parse_next(raw_next.view_of()) else { assert false; return }
         assert next.tracks.len() >= 1
         assert !next.lyrics_browse_id.is_empty()
+        assert next.automix == "RDAMVMJb6gcoR266U"
         let raw_lyrics = std.sys.Fs.read("fixtures/lyrics.json")?
         let text = parse_lyrics(raw_lyrics.view_of()) ?? ""
         assert text.contains("Paper lanterns")
@@ -72,7 +73,7 @@ test "client replays recorded fixtures over http stub" {
         provide { http.Client.Stub(.empty()) } {
             http.ClientStubCtrl.on_post("/youtubei/v1/search", 200, search_body)
             http.ClientStubCtrl.on_post("/youtubei/v1/player", 200, player_body)
-            let tracks = search_songs("velvet harbor")?
+            let tracks = search_songs(Account {}, "velvet harbor")?
             assert tracks.len() == 6
             let stream = resolve_innertube("guest", tracks[0].id)?
             assert stream.mime.contains("opus")

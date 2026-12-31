@@ -8,8 +8,8 @@ priv fn config_dir() -> str needs { std.sys.Env } {
     "$home/.config/bloodym"
 }
 
-priv fn run_cli_search(query: str) -> u8 needs { http.Client, std.sys.Stdio } {
-    let res = try innertube.search_songs(query)
+priv fn run_cli_search(query: str) -> u8 needs { http.Client, std.sys.Stdio, std.sys.Clock } {
+    let res = try innertube.search_songs(innertube.Account {}, query)
     let .Ok(tracks) = move res else {
         std.sys.Stdio.eprintln("search failed")
         return 1

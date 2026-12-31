@@ -5,6 +5,7 @@ pub struct NextResult {
     pub lyrics_browse_id: str = ""
     pub queue_broken: bool = false
     pub lyrics_broken: bool = false
+    pub automix: str = ""
 }
 
 fn opt_obj(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> {
@@ -331,6 +332,18 @@ priv fn NextResult.read_lyrics_tab(mut n: NextResult, tab: std.json.Cursor) {
     n.lyrics_browse_id = id
 }
 
+priv fn queue_automix(queue: std.json.Cursor) -> str {
+    let .Some(content) = opt_obj(queue, "content") else { return "" }
+    let .Some(panel) = opt_obj(content, "playlistPanelRenderer") else { return "" }
+    let .Some(cur) = opt_list(panel, "contents") else { return "" }
+    while ((try cur.next_elem()).ok() ?? .None) is .Some(el) {
+        if opt_obj(el, "automixPreviewVideoRenderer") is .Some(_) {
+            return text_in(el, "automixPreviewVideoRenderer.content.automixPlaylistVideoRenderer.navigationEndpoint.watchPlaylistEndpoint", "playlistId")
+        }
+    }
+    ""
+}
+
 priv fn NextResult.read_tab(mut n: NextResult, el: std.json.Cursor) {
     let .Some(tab) = opt_obj(el, "tabRenderer") else { return }
     n.read_lyrics_tab(tab)
@@ -338,6 +351,7 @@ priv fn NextResult.read_tab(mut n: NextResult, el: std.json.Cursor) {
     let found = parse_next_queue(queue)
     n.queue_broken = found is .None
     n.tracks = move found ?? []
+    n.automix = queue_automix(queue)
 }
 
 pub fn parse_next(raw: [u8]) -> Option<NextResult> {

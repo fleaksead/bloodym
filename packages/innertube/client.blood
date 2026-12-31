@@ -169,12 +169,12 @@ priv const HOME_PART: str = "the home page"
 priv const PLAYLIST_PART: str = "this playlist"
 priv const LYRICS_PART: str = "the lyrics"
 
-priv fn post_search(body: SearchBody) -> Vec<u8> needs { http.Client } fails { Error } {
-    post_json(PostSpec { url: "$ORIGIN/youtubei/v1/search?prettyPrint=false", body: std.json.encode(body), ua: WEB_UA, origin: ORIGIN })?
+priv fn post_search(account: Account, body: SearchBody) -> Vec<u8> needs { http.Client, std.sys.Clock } fails { Error } {
+    post_as(account, "$ORIGIN/youtubei/v1/search?prettyPrint=false", std.json.encode(body))?
 }
 
-pub fn search_songs(query: str) -> Vec<core.Track> needs { http.Client } fails { Error } {
-    let raw = post_search(SearchBody { query: query.clone() })?
+pub fn search_songs(account: Account, query: str) -> Vec<core.Track> needs { http.Client, std.sys.Clock } fails { Error } {
+    let raw = post_search(account, SearchBody { query: query.clone() })?
     let .Some(tracks) = parse_search(raw.view_of()) else { fail change_in("the search results") }
     tracks
 }
@@ -283,6 +283,10 @@ priv fn fetch_queue(account: Account, playlist_id: str) -> Vec<core.Track> needs
     let next = parse_next(raw.view_of()) ?? NextResult { queue_broken: true }
     if next.queue_broken { fail change_in(PLAYLIST_PART) }
     next.tracks
+}
+
+pub fn fetch_radio(account: Account, playlist_id: str) -> Vec<core.Track> needs { http.Client, std.sys.Clock } fails { Error } {
+    fetch_queue(account, playlist_id)?
 }
 
 priv fn fetch_list(account: Account, playlist_id: str) -> SongPage needs { http.Client, std.sys.Clock } fails { Error } {

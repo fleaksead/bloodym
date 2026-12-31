@@ -30,7 +30,7 @@ priv fn replay_decode_wav(wav_path: str) -> u64 needs { audio.Native } {
     p.snapshot().frames_decoded
 }
 
-priv fn load_fixture_state(dir: str) -> (core.State, bool) needs { std.sys.Fs } {
+priv fn load_fixture_state(dir: str) -> (core.State, bool) needs { std.sys.Fs, std.sys.Clock } {
     let s = core.State {}
     let search_txt = (try std.sys.Fs.read_text("$dir/search.json")).ok() ?? ""
     let next_txt = (try std.sys.Fs.read_text("$dir/next.json")).ok() ?? ""
@@ -47,9 +47,9 @@ priv fn load_fixture_state(dir: str) -> (core.State, bool) needs { std.sys.Fs } 
     (s, is_opus)
 }
 
-priv fn drive_stub_session(mut s: core.State) -> bool needs { http.Client } {
+priv fn drive_stub_session(mut s: core.State) -> bool needs { http.Client, std.sys.Clock } {
     core.on(mut s, .SubmitSearch("velvet harbor"))
-    let songs = (try innertube.search_songs("velvet harbor")).ok() ?? []
+    let songs = (try innertube.search_songs(innertube.Account {}, "velvet harbor")).ok() ?? []
     core.on(mut s, .SearchLoaded { query: "velvet harbor", tracks: songs })
     core.on(mut s, .ActivateSelected)
     core.on(mut s, .ToggleLikeNow)
@@ -72,7 +72,7 @@ priv fn render_once(s: core.State) -> u64 {
     app.ansi_len()
 }
 
-pub fn run_replay(dir: str) -> ReplayReport needs { std.sys.Fs, audio.Native } {
+pub fn run_replay(dir: str) -> ReplayReport needs { std.sys.Fs, audio.Native, std.sys.Clock } {
     let (s, is_opus) = load_fixture_state(dir)
     core.on(mut s, .AudioTick { take: s.play.take, status: .Playing, pos_ms: 90_000, dur_ms: 430_000 })
     let bytes = render_once(s)
@@ -102,7 +102,7 @@ priv fn step_bench(mut s: core.State, mut app: tui.TestApp<core.Msg>, i: u64) ->
     app.ansi_len()
 }
 
-pub fn run_growth_kb(dir: str, iters: u64) -> u64 needs { std.sys.Fs, audio.Native } {
+pub fn run_growth_kb(dir: str, iters: u64) -> u64 needs { std.sys.Fs, audio.Native, std.sys.Clock } {
     let (s, _) = load_fixture_state(dir)
     let app = tui.TestApp.new<core.Msg>(120, 36)
     let _ = step_bench(mut s, mut app, 0)
@@ -114,7 +114,7 @@ pub fn run_growth_kb(dir: str, iters: u64) -> u64 needs { std.sys.Fs, audio.Nati
     if end_kb > start_kb { end_kb - start_kb } else { 0 }
 }
 
-pub fn run_bench_iters(dir: str, iters: u64) -> ReplayReport needs { std.sys.Fs, audio.Native } {
+pub fn run_bench_iters(dir: str, iters: u64) -> ReplayReport needs { std.sys.Fs, audio.Native, std.sys.Clock } {
     let (s, is_opus) = load_fixture_state(dir)
     let app = tui.TestApp.new<core.Msg>(120, 36)
     let last_bytes: u64 = 0

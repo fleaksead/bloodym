@@ -20,8 +20,8 @@ priv fn with_warning(move msg: core.Msg, e: innertube.Error) -> Vec<core.Msg> {
     news
 }
 
-priv fn run_search(query: str) -> Vec<core.Msg> needs { http.Client } {
-    match try innertube.search_songs(query) {
+priv fn run_search(account: innertube.Account, query: str) -> Vec<core.Msg> needs { http.Client, std.sys.Clock } {
+    match try innertube.search_songs(account, query) {
         .Ok(tracks) => [.SearchLoaded { query: query.clone(), tracks }]
         .Err(e) => with_warning(.SearchFailed(query.clone()), e)
     }
@@ -61,12 +61,23 @@ priv fn run_lyrics(id: str, lyric_ids: std.sync.Shared<std.sync.Mutex<Map<str, s
     }
 }
 
-priv fn run_next(id: str, lyric_ids: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> Vec<core.Msg> needs { http.Client } {
+priv fn radio_of(account: innertube.Account, next: innertube.NextResult) -> Vec<core.Track> needs { http.Client, std.sys.Clock } {
+    if next.automix.is_empty() || next.tracks.len() > 1 { return next.tracks.clone() }
+    match try innertube.fetch_radio(account, next.automix) {
+        .Ok(tracks) => if tracks.is_empty() { next.tracks.clone() } else { tracks }
+        .Err(e) => {
+            let _ = e
+            next.tracks.clone()
+        }
+    }
+}
+
+priv fn run_next(account: innertube.Account, id: str, lyric_ids: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> Vec<core.Msg> needs { http.Client, std.sys.Clock } {
     match try innertube.fetch_next(id) {
         .Ok(next) => {
             store_lyric_id(lyric_ids, id, next.lyrics_browse_id)
             if next.queue_broken { return innertube.change_in(innertube.NEXT_PART).warning() }
-            [.NextLoaded { video_id: id.clone(), tracks: next.tracks }]
+            [.NextLoaded { video_id: id.clone(), tracks: radio_of(account, next) }]
         }
         .Err(e) => e.warning()
     }
@@ -112,7 +123,7 @@ priv fn pick_fast(mut mixes: MixDesk, move waiting: Vec<Call>) -> Vec<Call> {
 
 priv fn run_fast(mut mixes: MixDesk, call: Call, inbox: std.sync.Channel<core.Msg>) needs { http.Client, std.sys.Clock, std.sys.Fs, Front } {
     match call {
-        .Core(.Search { query }) => tell_all(run_search(query), inbox)
+        .Core(.Search { query }) => tell_all(run_search(mixes.account, query), inbox)
         .Mix { id } => {
             for msg in mixes.open(id) { tell(inbox, msg.clone()) }
         }
@@ -181,7 +192,7 @@ fn Shelfman.seat(mut k: Shelfman, account: innertube.Account) -> Vec<core.Msg> n
 priv fn Shelfman.take(mut k: Shelfman, call: Call, lyric_ids: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> Vec<core.Msg> needs { http.Client, std.sys.Clock, std.sys.Fs } {
     match call {
         .Core(.LoadHome { mood }) => k.home.open(mood)
-        .Core(.FetchNext { video_id }) => run_next(video_id, lyric_ids)
+        .Core(.FetchNext { video_id }) => run_next(k.home.account, video_id, lyric_ids)
         .Session(account) => k.seat(account)
         _ => []
     }

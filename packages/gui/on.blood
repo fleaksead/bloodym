@@ -135,7 +135,11 @@ priv fn start(mut s: State, play: Play) {
         .Toggle => tell_core(mut s, .TogglePlay)
         .Card(card) => play_card(mut s, card)
         .From { key, tracks, at } => play_from(mut s, key, tracks.clone(), at)
-        .One(idx) => tell_core(mut s, .PlayTrack(idx))
+        .One(idx) => {
+            s.pending = ""
+            s.from = s.page_key()
+            tell_core(mut s, .PlayTrack(idx))
+        }
         .Nothing => {}
     }
 }
@@ -186,6 +190,11 @@ pub fn hear(mut s: State, move msg: core.Msg) {
 }
 
 priv fn ask(mut s: State, move text: str, mut cmds: ui.Cmds<Msg>) {
+    s.ask_field.set(text.clone())
+    ask_typed(mut s, move text, mut cmds)
+}
+
+priv fn ask_typed(mut s: State, move text: str, mut cmds: ui.Cmds<Msg>) {
     s.ask = move text
     s.ask_rev += 1
     if s.core.page != .Search { go(mut s, .Search) }
@@ -212,6 +221,12 @@ priv fn settle_ask(mut s: State, rev: u64) { if rev == s.ask_rev { ask_now(mut s
 priv fn on_ask(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Ask(text) => ask(mut s, move text, mut cmds)
+        .AskField(change) => {
+            let _ = s.ask_field.apply_change(change)
+            let text = s.ask_field.value.clone()
+            ask_typed(mut s, move text, mut cmds)
+        }
+        .AskWord { from, to } => s.ask_field.select(from, to)
         .AskSettled(rev) => settle_ask(mut s, rev)
         .AskNow => ask_now(mut s)
         .ClearAsk => ask(mut s, "", mut cmds)
@@ -276,6 +291,7 @@ priv fn pick(mut s: State, at: u64) {
     s.core.palette = .Some(move p)
     tell_core(mut s, .PaletteAccept)
     s.ask = s.core.query.clone()
+    s.ask_field.set(s.core.query.clone())
 }
 
 priv fn open_palette(mut s: State, move kind: core.Msg, mut cmds: ui.Cmds<Msg>) {
@@ -311,12 +327,19 @@ priv fn move_by(mut s: State, by: i64) {
     s.show_row(s.core.selected)
 }
 
+priv fn play_picked(mut s: State) {
+    let rows = s.rows()
+    if s.core.selected >= rows.len() { return }
+    if s.core.page == .Search { return start(mut s, .One(rows[s.core.selected])) }
+    play_from(mut s, s.page_key(), rows, s.core.selected)
+}
+
 priv fn on_list(mut s: State, move msg: Msg) {
     match move msg {
-        .Press { spot, play } => press(mut s, spot, play)
-        .Enqueue(idx) => enqueue(mut s, idx)
-        .Move(by) => move_by(mut s, by)
-        _ => if s.picked { play_from(mut s, s.page_key(), s.rows(), s.core.selected) }
+        .Press { spot, play } => press(mut s, spot, play),
+        .Enqueue(idx) => enqueue(mut s, idx),
+        .Move(by) => move_by(mut s, by),
+        _ => if s.picked { play_picked(mut s) }
     }
 }
 
@@ -394,7 +417,7 @@ priv fn on_account(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-priv fn is_ask(m: Msg) -> bool { m is .Ask(_) | .AskSettled(_) | .AskNow | .ClearAsk | .FocusAsk }
+priv fn is_ask(m: Msg) -> bool { m is .Ask(_) | .AskField(_) | .AskWord { .. } | .AskSettled(_) | .AskNow | .ClearAsk | .FocusAsk }
 
 priv fn is_scroll(m: Msg) -> bool { m is .Scroll(_) | .SideScroll(_) | .RightScroll(_) | .Resized { .. } | .Slip { .. } }
 

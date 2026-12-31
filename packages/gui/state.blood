@@ -2,7 +2,6 @@ namespace gui
 
 pub const LIKED: str = "liked"
 
-@derive(Eq)
 pub enum Msg {
     Nothing,
     Pump,
@@ -17,6 +16,8 @@ pub enum Msg {
     LetSide(f32),
     Frame,
     Ask(str),
+    AskField(ui.FieldChange),
+    AskWord { from: u64, to: u64 },
     AskSettled(u64),
     AskNow,
     FocusAsk,
@@ -62,6 +63,7 @@ pub struct State {
     pub h: f32 = 820.0
     pub scale: f32 = 1.0
     pub ask: str = ""
+    pub ask_field: ui.TextField = ui.TextField {}
     pub ask_rev: u64 = 0
     pub back: Vec<Visit> = []
     pub ahead: Vec<Visit> = []

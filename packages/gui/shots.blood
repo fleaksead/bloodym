@@ -47,6 +47,7 @@ priv fn shoot(mut sh: ui.Window, mut look: Covers, s: State, dir: str, path: str
 priv fn search_scene(mut s: State) {
     s.core.query = "velvet harbor"
     s.ask = "velvet harbor"
+    s.ask_field.set("velvet harbor")
     s.core.lib.search_ids = s.core.lib.playlists[0].tracks.clone()
     s.core.page = .Search
     s.back = [.Page(.Home)]
